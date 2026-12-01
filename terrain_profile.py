@@ -204,14 +204,40 @@ class TerrainProfile(object):
 
         return h
 
-    def get_profile(self, p1: Point, p2: Point, n_points: int) -> dict:
+    @staticmethod
+    def fill_voids(dists: list, elevations: list, void_value: float = 0.0) -> tuple:
+        """
+        Replaces data voids (runs of void_value, which the open elevation API returns where it has no data) by linear
+        interpolation over the distance, between the nearest valid points on each side. Voids at the start or the end
+        of the profile are kept, since there 0 is usually a real sea level value (e.g. a coastline).
+        :param dists: distance of each point from the origin, in m
+        :param elevations: elevation of each point, in m
+        :param void_value: elevation value that marks a void
+        :return (tuple): (list of elevations with the voids filled, list of bool flags, True where interpolated)
+        """
+        filled = list(elevations)
+        interpolated = [False] * len(filled)
+        valid = [i for i, e in enumerate(filled) if e != void_value]
+
+        for left, right in zip(valid, valid[1:]):
+            for i in range(left + 1, right):
+                w = (dists[i] - dists[left]) / (dists[right] - dists[left])
+                filled[i] = filled[left] + w * (filled[right] - filled[left])
+                interpolated[i] = True
+
+        return filled, interpolated
+
+    def get_profile(self, p1: Point, p2: Point, n_points: int, fill_voids: bool = True) -> dict:
         """
         Returns the profile between p1 and p2, sampled with n_points points
         :param p1: geopy.Point
         :param p2: geopy.Point
         :param n_points: number of samples
+        :param fill_voids: if true, interior points with no elevation data (returned as 0 by the API) are linearly
+        interpolated from their neighbours; see fill_voids
         :return: dict in the form: {"dist": (float) distance in m, "point": geopy.Point with altitude set,
-        "curvature": difference in height due to the curvature of the earth in m}
+        "curvature": difference in height due to the curvature of the earth in m,
+        "interpolated": True if the elevation was interpolated over a data void}
         """
         dist = TerrainProfile.get_distance(p1, p2)
         bearin = TerrainProfile.get_bearing(p1, p2)
@@ -233,12 +259,18 @@ class TerrainProfile(object):
 
         h_c = TerrainProfile.get_curvature_profile(p1, p2, n_points)
 
+        elevations = [el["elevation"] for el in pointz_alt]
+        interpolated = [False] * len(elevations)
+        if fill_voids:
+            elevations, interpolated = TerrainProfile.fill_voids(distz, elevations)
+
         p_ret = []
 
-        for el in pointz_alt:
+        for el, elev, interp in zip(pointz_alt, elevations, interpolated):
             my_dict = {"dist": -1,
-                       "point": Point(latitude=el["latitude"], longitude=el["longitude"], altitude=el["elevation"]),
-                       "curvature": 0}
+                       "point": Point(latitude=el["latitude"], longitude=el["longitude"], altitude=elev),
+                       "curvature": 0,
+                       "interpolated": interp}
             p_ret.append(my_dict)
 
         for i in range(0, len(distz)):
@@ -249,17 +281,21 @@ class TerrainProfile(object):
 
         return p_ret
 
-    def plot_profile(self, p1: Point, p2: Point, n_points: int, plot_curvature: bool = False) -> dict:
+    def plot_profile(self, p1: Point, p2: Point, n_points: int, plot_curvature: bool = False,
+                     fill_voids: bool = True) -> dict:
         """
-        Plots and then returns the profile between p1 and p2, sampled with n_points points
+        Plots and then returns the profile between p1 and p2, sampled with n_points points. Interpolated points are
+        marked with an x.
         :param p1: geopy.Point
         :param p2: geopy.Point
         :param n_points: number of samples
         :param plot_curvature: if true plots the profile including the earth curvature
+        :param fill_voids: if true interpolates over data voids; see get_profile
         :return: dict in the form: {"dist": (float) distance in m, "point": geopy.Point with altitude set,
-        "curvature": difference in height due to the curvature of the earth in m}
+        "curvature": difference in height due to the curvature of the earth in m,
+        "interpolated": True if the elevation was interpolated over a data void}
         """
-        p_ret = self.get_profile(p1, p2, n_points)
+        p_ret = self.get_profile(p1, p2, n_points, fill_voids)
 
         alt_min = 1e10  # Used in case of curvature plotting
 
@@ -285,6 +321,11 @@ class TerrainProfile(object):
             plt.plot(x, y_c, 'r--')
         else:
             plt.plot(x, y)
+
+        interp_idx = [i for i, p in enumerate(p_ret) if p["interpolated"]]
+        if interp_idx:
+            plt.plot([x[i] for i in interp_idx], [y[i] for i in interp_idx], 'kx', label="interpolated (no data)")
+            plt.legend()
 
         plt.xlabel("distance (m)")
         plt.ylabel("elevation (m)")

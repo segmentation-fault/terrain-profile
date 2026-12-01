@@ -5,6 +5,8 @@ __It uses the open elevation API - https://open-elevation.com/ . Consider donati
 
 PS: the elevation API could be slow, and sometimes fail. A binary exponential backoff retry mechanism is in use, and in case of HTTP POST error a PostException (included in the py file) is thrown. If you are behind a proxy consider modifying the method `get_altitude` from the `TerrainProfile` class, e.g. as https://2.python-requests.org/en/master/user/advanced/#proxies .
 
+Where the API has no data (data voids, frequent on high mountain ridges) it returns an elevation of 0. By default these points are linearly interpolated over the distance from the nearest valid points, and flagged with `"interpolated": True` in the returned profile (marked with an x in the plot). Interpolation smooths over any peak hidden in the void, so treat those points as estimates. Voids at the start or end of a profile are left at 0, since there 0 is usually a real sea level value. Pass `fill_voids=False` to `get_profile` or `plot_profile` to get the raw values.
+
 ## Example of usage
 
 ```python
